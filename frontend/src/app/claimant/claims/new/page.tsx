@@ -8,6 +8,103 @@ import { apiFetchAuth, API_BASE_URL } from "@/lib/apiClient";
 
 interface Policy { id: string; policy_name: string; }
 
+function validateName(name: string, fieldLabel: string): { isValid: boolean; error: string } {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return { isValid: false, error: `${fieldLabel} is required.` };
+  }
+  if (trimmed.length < 2) {
+    return { isValid: false, error: `${fieldLabel} must be at least 2 characters.` };
+  }
+  if (trimmed.length > 50) {
+    return { isValid: false, error: `${fieldLabel} cannot exceed 50 characters.` };
+  }
+  // Allow English & Arabic letters, spaces, hyphens, and apostrophes
+  const nameRegex = /^[A-Za-z\u0600-\u06FF\s'\-]+$/;
+  if (!nameRegex.test(trimmed)) {
+    return { isValid: false, error: `${fieldLabel} can only contain letters, spaces, and hyphens.` };
+  }
+  return { isValid: true, error: "" };
+}
+
+function validateDOB(dob: string): { isValid: boolean; error: string } {
+  const trimmed = dob.trim();
+  if (!trimmed) {
+    return { isValid: false, error: "Date of birth is required." };
+  }
+
+  const parts = trimmed.split(/[\/\-]/);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    return { isValid: false, error: "Please enter a complete date of birth." };
+  }
+
+  const year = parseInt(parts[0], 10);
+  const p1 = parseInt(parts[1], 10);
+  const p2 = parseInt(parts[2], 10);
+
+  if (isNaN(year) || isNaN(p1) || isNaN(p2) || parts[0].length !== 4) {
+    return { isValid: false, error: "Invalid date format." };
+  }
+
+  const today = new Date();
+  const currentYear = today.getFullYear();
+
+  if (year > currentYear) {
+    return { isValid: false, error: "Date of birth cannot be in the future." };
+  }
+
+  if (year < currentYear - 120) {
+    return { isValid: false, error: "Please enter a valid date of birth (within 120 years)." };
+  }
+
+  // Support both YYYY/DD/MM and YYYY/MM/DD
+  let day = p1;
+  let month = p2;
+  if (month > 12 && day <= 12) {
+    day = p2;
+    month = p1;
+  }
+
+  if (month < 1 || month > 12) {
+    return { isValid: false, error: "Month must be between 1 and 12." };
+  }
+
+  const daysInMonth = new Date(year, month, 0).getDate();
+  if (day < 1 || day > daysInMonth) {
+    return { isValid: false, error: `Day must be between 1 and ${daysInMonth} for this month.` };
+  }
+
+  const dateObj = new Date(year, month - 1, day);
+  const todayZero = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (dateObj > todayZero) {
+    return { isValid: false, error: "Date of birth cannot be in the future." };
+  }
+
+  return { isValid: true, error: "" };
+}
+
+function validateTreatmentType(treatment: string): { isValid: boolean; error: string } {
+  const trimmed = treatment.trim();
+  if (!trimmed) {
+    return { isValid: false, error: "Treatment type is required." };
+  }
+  if (trimmed.length < 3) {
+    return { isValid: false, error: "Treatment type must be at least 3 characters." };
+  }
+  return { isValid: true, error: "" };
+}
+
+function validateNationalId(raw: string): { isValid: boolean; error: string } {
+  const clean = raw.trim().toUpperCase().replace(/\s+/g, "");
+  if (!clean) {
+    return { isValid: false, error: "National ID is required." };
+  }
+  if (!/^\d{10}$/.test(clean) && !/^[A-Z0-9]{9}$/.test(clean)) {
+    return { isValid: false, error: "10 digit national ID or 9 digit/char passport number" };
+  }
+  return { isValid: true, error: "" };
+}
+
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
@@ -25,14 +122,26 @@ function formatBytes(b: number) { return `${(b / 1048576).toFixed(1)} MB`; }
 // ── Custom Date Picker (YYYY/DD/MM) ───────────────────────────────────────────
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
-function DatePickerInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function DatePickerInput({
+  value,
+  onChange,
+  hasError = false,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  hasError?: boolean;
+}) {
+  const currentYear = new Date().getFullYear();
+  const currentMonth = new Date().getMonth();
+  const currentDate = new Date().getDate();
+
   // Internal state stores display values (unpadded). Emitted to backend as YYYY/DD/MM.
   const [yyyy, setYyyy] = useState("");
   const [mm, setMm]     = useState(""); // display order: 2nd
   const [dd, setDd]     = useState(""); // display order: 3rd
   const [open, setOpen]   = useState(false);
-  const [calYear, setCalYear]   = useState(new Date().getFullYear());
-  const [calMonth, setCalMonth] = useState(new Date().getMonth());
+  const [calYear, setCalYear]   = useState(currentYear);
+  const [calMonth, setCalMonth] = useState(currentMonth);
   const [focused, setFocused]   = useState(false);
   const yyyyRef = useRef<HTMLInputElement>(null);
   const mmRef   = useRef<HTMLInputElement>(null);
@@ -63,7 +172,13 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
     const v = e.target.value.replace(/\D/g, "").slice(0, 4);
     setYyyy(v);
     emit(v, dd, mm);
-    if (v.length === 4) mmRef.current?.focus();
+    if (v.length === 4) {
+      const numY = Number(v);
+      if (numY <= currentYear && numY >= currentYear - 120) {
+        setCalYear(numY);
+      }
+      mmRef.current?.focus();
+    }
   };
 
   const handleMm = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -129,9 +244,10 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
   const firstDayOfWeek = new Date(calYear, calMonth, 1).getDay();
 
   const isFilled     = yyyy.length === 4 && mm !== "" && dd !== "";
-  const borderColor  = open || focused ? "#0004E8" : isFilled ? "#0004E8" : "#e8e8f0";
-  const ringStyle    = open || focused ? "0 0 0 3px rgba(0,4,232,0.12)" : "none";
+  const borderColor  = hasError ? "#dc2626" : open || focused ? "#0004E8" : isFilled ? "#0004E8" : "#e8e8f0";
+  const ringStyle    = hasError ? "0 0 0 3px rgba(220,38,38,0.12)" : open || focused ? "0 0 0 3px rgba(0,4,232,0.12)" : "none";
   const allEmpty     = !yyyy && !mm && !dd;
+  const canGoNextMonth = calYear < currentYear || (calYear === currentYear && calMonth < currentMonth);
 
   return (
     <div ref={wrapRef} style={{ position: "relative" }}>
@@ -165,7 +281,7 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
         {/* YYYY */}
         <input
           ref={yyyyRef}
-          type="text" inputMode="numeric" maxLength={4} placeholder="2011"
+          type="text" inputMode="numeric" maxLength={4} placeholder="YYYY"
           value={yyyy}
           onChange={handleYyyy}
           onFocus={() => setFocused(true)}
@@ -176,7 +292,7 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
         {/* MM — shown second in UI */}
         <input
           ref={mmRef}
-          type="text" inputMode="numeric" maxLength={2} placeholder="7"
+          type="text" inputMode="numeric" maxLength={2} placeholder="MM"
           value={mm}
           onChange={handleMm}
           onKeyDown={handleMmKey}
@@ -188,7 +304,7 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
         {/* DD — shown third in UI */}
         <input
           ref={ddRef}
-          type="text" inputMode="numeric" maxLength={2} placeholder="13"
+          type="text" inputMode="numeric" maxLength={2} placeholder="DD"
           value={dd}
           onChange={handleDd}
           onKeyDown={handleDdKey}
@@ -240,11 +356,9 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
                   cursor: "pointer", outline: "none", fontFamily: "inherit",
                 }}
               >
-                {Array.from({ length: 101 }, (_, i) => new Date().getFullYear() - 100 + i)
-                  .reverse()
-                  .map((y) => (
-                    <option key={y} value={y}>{y}</option>
-                  ))}
+                {Array.from({ length: 121 }, (_, i) => currentYear - i).map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
               </select>
               {/* chevron */}
               <svg style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", pointerEvents: "none", color: "rgba(5,5,8,0.4)" }} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -261,9 +375,21 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M15 18l-6-6 6-6" /></svg>
               </button>
               <span style={{ fontSize: 13, fontWeight: 600, color: "#050508", minWidth: 70, textAlign: "center" }}>{MONTHS[calMonth].slice(0, 3)}</span>
-              <button type="button"
-                onClick={() => { if (calMonth === 11) { setCalMonth(0); setCalYear((y) => y + 1); } else setCalMonth((m) => m + 1); }}
-                style={{ width: 28, height: 28, borderRadius: 7, border: "1px solid #e8e8f0", background: "#fafafd", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "rgba(5,5,8,0.5)", flexShrink: 0 }}
+              <button
+                type="button"
+                disabled={!canGoNextMonth}
+                onClick={() => {
+                  if (!canGoNextMonth) return;
+                  if (calMonth === 11) { setCalMonth(0); setCalYear((y) => y + 1); }
+                  else setCalMonth((m) => m + 1);
+                }}
+                style={{
+                  width: 28, height: 28, borderRadius: 7, border: "1px solid #e8e8f0",
+                  background: "#fafafd", display: "flex", alignItems: "center", justifyContent: "center",
+                  cursor: canGoNextMonth ? "pointer" : "not-allowed",
+                  opacity: canGoNextMonth ? 1 : 0.3,
+                  color: "rgba(5,5,8,0.5)", flexShrink: 0,
+                }}
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M9 18l6-6-6-6" /></svg>
               </button>
@@ -282,19 +408,27 @@ function DatePickerInput({ value, onChange }: { value: string; onChange: (v: str
             {Array.from({ length: firstDayOfWeek }).map((_, i) => <div key={`empty-${i}`} />)}
             {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
               const isSelected = Number(dd) === day && Number(mm) === calMonth + 1 && Number(yyyy) === calYear;
+              const isFutureDay =
+                calYear > currentYear ||
+                (calYear === currentYear && calMonth > currentMonth) ||
+                (calYear === currentYear && calMonth === currentMonth && day > currentDate);
               return (
                 <button
                   key={day}
                   type="button"
-                  onClick={() => pickCalDay(day)}
+                  disabled={isFutureDay}
+                  onClick={() => !isFutureDay && pickCalDay(day)}
                   style={{
-                    width: "100%", aspectRatio: "1", borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, fontWeight: isSelected ? 700 : 400,
+                    width: "100%", aspectRatio: "1", borderRadius: 8, border: "none",
+                    cursor: isFutureDay ? "not-allowed" : "pointer",
+                    fontSize: 13, fontWeight: isSelected ? 700 : 400,
                     background: isSelected ? "#0004E8" : "transparent",
-                    color: isSelected ? "#fff" : "#050508",
+                    color: isSelected ? "#fff" : isFutureDay ? "rgba(5,5,8,0.25)" : "#050508",
+                    opacity: isFutureDay ? 0.35 : 1,
                     transition: "background 0.12s",
                   }}
-                  onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = "rgba(0,4,232,0.08)"; }}
-                  onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = "transparent"; }}
+                  onMouseEnter={(e) => { if (!isSelected && !isFutureDay) e.currentTarget.style.background = "rgba(0,4,232,0.08)"; }}
+                  onMouseLeave={(e) => { if (!isSelected && !isFutureDay) e.currentTarget.style.background = "transparent"; }}
                 >
                   {day}
                 </button>
@@ -417,7 +551,15 @@ export default function NewClaimPage() {
 
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [loadingPolicies, setLoadingPolicies] = useState(true);
-  const [form, setForm] = useState({ patientFName: "", patientLName: "", patientDOB: "", policyName: "", treatmentType: "" });
+  const [form, setForm] = useState({
+    patientFName: "",
+    patientLName: "",
+    patientDOB: "",
+    nationalID: "",
+    policyName: "",
+    treatmentType: "",
+  });
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [medUrl, setMedUrl] = useState("");
   const [docsUrl, setDocsUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -432,20 +574,72 @@ export default function NewClaimPage() {
       .finally(() => setLoadingPolicies(false));
   }, [user]);
 
-  const setField = (f: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+  const clearFieldError = (field: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const copy = { ...prev };
+      delete copy[field];
+      return copy;
+    });
+  };
+
+  const setField = (f: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setForm((p) => ({ ...p, [f]: e.target.value }));
+    clearFieldError(f);
+  };
 
   const getToken = async () => { if (!user) throw new Error("Not authenticated"); return user.getIdToken(); };
 
-  const isValid = form.patientFName.trim() && form.patientLName.trim() && form.patientDOB && form.policyName.trim() && form.treatmentType.trim() && medUrl;
-
   const handleSubmit = async () => {
-    if (!user || !isValid) return;
-    setError(""); setSubmitting(true);
+    if (!user) return;
+    setError("");
+
+    const newErrors: Record<string, string> = {};
+
+    const fnCheck = validateName(form.patientFName, "First name");
+    if (!fnCheck.isValid) newErrors.patientFName = fnCheck.error;
+
+    const lnCheck = validateName(form.patientLName, "Last name");
+    if (!lnCheck.isValid) newErrors.patientLName = lnCheck.error;
+
+    const dobCheck = validateDOB(form.patientDOB);
+    if (!dobCheck.isValid) newErrors.patientDOB = dobCheck.error;
+
+    const idCheck = validateNationalId(form.nationalID);
+    if (!idCheck.isValid) newErrors.nationalID = idCheck.error;
+
+    if (!form.policyName.trim()) {
+      newErrors.policyName = "Please select a policy plan.";
+    }
+
+    const treatCheck = validateTreatmentType(form.treatmentType);
+    if (!treatCheck.isValid) newErrors.treatmentType = treatCheck.error;
+
+    if (!medUrl) {
+      newErrors.medicalReport = "Please upload the medical report PDF.";
+    }
+
+    setFieldErrors(newErrors);
+
+    if (Object.keys(newErrors).length > 0) {
+      return;
+    }
+
+    setSubmitting(true);
     try {
+      const cleanedId = form.nationalID.trim().toUpperCase().replace(/\s+/g, "");
       const res = await apiFetchAuth("/api/claims", user, {
         method: "POST",
-        body: JSON.stringify({ patientFName: form.patientFName.trim(), patientLName: form.patientLName.trim(), patientDOB: form.patientDOB, policyName: form.policyName, treatmentType: form.treatmentType.trim(), medicalReport: medUrl, supportingDocuments: docsUrl || null }),
+        body: JSON.stringify({
+          patientFName: form.patientFName.trim(),
+          patientLName: form.patientLName.trim(),
+          patientDOB: form.patientDOB,
+          nationalID: cleanedId,
+          policyName: form.policyName,
+          treatmentType: form.treatmentType.trim(),
+          medicalReport: medUrl,
+          supportingDocuments: docsUrl || null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to submit claim");
@@ -481,15 +675,78 @@ export default function NewClaimPage() {
         </div>
         <div className="p-6 space-y-5">
           <div className="grid grid-cols-2 gap-4">
-            <div><FieldLabel>First Name *</FieldLabel><input className={inputClass} style={inputStyle} placeholder="e.g. Khalid" value={form.patientFName} onChange={setField("patientFName")} /></div>
-            <div><FieldLabel>Last Name *</FieldLabel><input className={inputClass} style={inputStyle} placeholder="e.g. Al-Mansouri" value={form.patientLName} onChange={setField("patientLName")} /></div>
+            <div>
+              <FieldLabel>First Name *</FieldLabel>
+              <input
+                className={inputClass}
+                style={{
+                  ...inputStyle,
+                  borderColor: fieldErrors.patientFName ? "#dc2626" : "#e8e8f0",
+                }}
+                placeholder="e.g. Khalid"
+                value={form.patientFName}
+                onChange={setField("patientFName")}
+              />
+              {fieldErrors.patientFName && (
+                <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                  <span>⚠</span> {fieldErrors.patientFName}
+                </p>
+              )}
+            </div>
+            <div>
+              <FieldLabel>Last Name *</FieldLabel>
+              <input
+                className={inputClass}
+                style={{
+                  ...inputStyle,
+                  borderColor: fieldErrors.patientLName ? "#dc2626" : "#e8e8f0",
+                }}
+                placeholder="e.g. Al-Mansouri"
+                value={form.patientLName}
+                onChange={setField("patientLName")}
+              />
+              {fieldErrors.patientLName && (
+                <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                  <span>⚠</span> {fieldErrors.patientLName}
+                </p>
+              )}
+            </div>
           </div>
-          <div>
-            <FieldLabel>Date of Birth *</FieldLabel>
-            <DatePickerInput
-              value={form.patientDOB}
-              onChange={(v) => setForm((p) => ({ ...p, patientDOB: v }))}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <FieldLabel>Date of Birth *</FieldLabel>
+              <DatePickerInput
+                value={form.patientDOB}
+                onChange={(v) => {
+                  setForm((p) => ({ ...p, patientDOB: v }));
+                  clearFieldError("patientDOB");
+                }}
+                hasError={Boolean(fieldErrors.patientDOB)}
+              />
+              {fieldErrors.patientDOB && (
+                <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                  <span>⚠</span> {fieldErrors.patientDOB}
+                </p>
+              )}
+            </div>
+            <div>
+              <FieldLabel>National ID *</FieldLabel>
+              <input
+                className={inputClass}
+                style={{
+                  ...inputStyle,
+                  borderColor: fieldErrors.nationalID ? "#dc2626" : "#e8e8f0",
+                }}
+                placeholder="e.g. 2391838761"
+                value={form.nationalID}
+                onChange={setField("nationalID")}
+              />
+              {fieldErrors.nationalID && (
+                <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                  <span>⚠</span> {fieldErrors.nationalID}
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
@@ -500,22 +757,62 @@ export default function NewClaimPage() {
         <div className="p-6 space-y-5">
           <div>
             <FieldLabel>Policy Plan *</FieldLabel>
-            <select className={inputClass} style={{ ...inputStyle, background: "#fff" }} value={form.policyName} onChange={setField("policyName")} disabled={loadingPolicies}>
+            <select
+              className={inputClass}
+              style={{
+                ...inputStyle,
+                background: "#fff",
+                borderColor: fieldErrors.policyName ? "#dc2626" : "#e8e8f0",
+              }}
+              value={form.policyName}
+              onChange={setField("policyName")}
+              disabled={loadingPolicies}
+            >
               <option value="">{loadingPolicies ? "Loading policies..." : "Select a policy plan"}</option>
               {policies.map((p) => <option key={p.id} value={p.policy_name}>{p.policy_name}</option>)}
             </select>
+            {fieldErrors.policyName && (
+              <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                <span>⚠</span> {fieldErrors.policyName}
+              </p>
+            )}
           </div>
-          <div><FieldLabel>Treatment Type *</FieldLabel><input className={inputClass} style={inputStyle} placeholder="e.g. Physiotherapy, Surgery, Diagnostic Imaging" value={form.treatmentType} onChange={setField("treatmentType")} /></div>
+          <div>
+            <FieldLabel>Treatment Type *</FieldLabel>
+            <input
+              className={inputClass}
+              style={{
+                ...inputStyle,
+                borderColor: fieldErrors.treatmentType ? "#dc2626" : "#e8e8f0",
+              }}
+              placeholder="e.g. Physiotherapy, Surgery, Diagnostic Imaging"
+              value={form.treatmentType}
+              onChange={setField("treatmentType")}
+            />
+            {fieldErrors.treatmentType && (
+              <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                <span>⚠</span> {fieldErrors.treatmentType}
+              </p>
+            )}
+          </div>
 
           <div data-testid="upload-medical-report">
             <UploadZone
               label="Medical Report *"
               isRequired={true}
               uploadedUrl={medUrl}
-              onUploadComplete={setMedUrl}
+              onUploadComplete={(url) => {
+                setMedUrl(url);
+                clearFieldError("medicalReport");
+              }}
               getToken={getToken}
               endpoint="/api/claims/upload-medical-report"
             />
+            {fieldErrors.medicalReport && (
+              <p className="text-[12px] flex items-center gap-1.5 mt-1.5 font-medium" style={{ color: "#dc2626" }}>
+                <span>⚠</span> {fieldErrors.medicalReport}
+              </p>
+            )}
           </div>
 
           <div data-testid="upload-supporting-docs">
@@ -534,10 +831,10 @@ export default function NewClaimPage() {
         <div className="px-6 pb-6 pt-2">
           <button
             onClick={handleSubmit}
-            disabled={submitting || !isValid}
+            disabled={submitting}
             className="w-full py-3 rounded-xl text-[14px] font-semibold text-white transition-all disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             style={{ background: "#0004E8" }}
-            onMouseEnter={(e) => { if (!submitting && isValid) (e.currentTarget as HTMLElement).style.background = "#2a2eed"; }}
+            onMouseEnter={(e) => { if (!submitting) (e.currentTarget as HTMLElement).style.background = "#2a2eed"; }}
             onMouseLeave={(e) => (e.currentTarget as HTMLElement).style.background = "#0004E8"}
           >
             {submitting ? (<><svg className="animate-spin h-4 w-4" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>Submitting...</>) : "Submit Claim"}

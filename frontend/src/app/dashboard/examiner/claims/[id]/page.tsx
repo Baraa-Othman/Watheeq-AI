@@ -69,6 +69,7 @@ interface Claim {
   patientFName: string;
   patientLName: string;
   patientDOB: string;
+  nationalID?: string;
   policyName: string;
   treatmentType: string;
   medicalReport: string;
@@ -615,6 +616,7 @@ export default function ExaminerClaimDetailPage() {
                   <Field label="First Name" value={claim.patientFName} />
                   <Field label="Last Name" value={claim.patientLName} />
                   <Field label="Date of Birth" value={claim.patientDOB} />
+                  <Field label="National ID" value={claim.nationalID || "—"} />
                 </div>
                 <div className="px-6 pb-3 border-t border-b" style={{ borderColor: "#f0f0f5" }}>
                   <p className="text-[11px] font-semibold uppercase tracking-widest pt-4" style={{ color: "#0004E8" }}>Claim Details</p>

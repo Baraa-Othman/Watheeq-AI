@@ -20,6 +20,7 @@ def submit_claim(claimant_uid: str, data: SubmitClaimRequest) -> dict:
         "patientFName": data.patientFName,
         "patientLName": data.patientLName,
         "patientDOB": data.patientDOB,
+        "nationalID": data.nationalID,
         "policyName": data.policyName,
         "treatmentType": data.treatmentType,
         "medicalReport": data.medicalReport,
@@ -42,6 +43,7 @@ def submit_claim(claimant_uid: str, data: SubmitClaimRequest) -> dict:
         metadata={
             "policyName": data.policyName,
             "treatmentType": data.treatmentType,
+            "nationalID": data.nationalID,
         },
     )
     return {"claimId": doc_ref.id}
