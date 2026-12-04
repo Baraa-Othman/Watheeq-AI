@@ -6,6 +6,14 @@ import { AnimatePresence, motion } from "framer-motion";
 import Image from "next/image";
 import { useAuth } from "@/lib/auth-context";
 import { API_BASE_URL, apiFetchAuth } from "@/lib/apiClient";
+import AIVerificationPanel, {
+  AICheck,
+  AIExtras,
+  ConfidenceLevelBadge,
+  UnverifiedClauseNote,
+  aiExtrasFromClaim,
+  pickAIExtras,
+} from "@/components/AIVerificationPanel";
 
 function MedicalReportDownloadButton({ claimId, patientName, user }: { claimId: string; patientName: string; user: unknown }) {
   const [loading, setDlLoading] = useState(false);
@@ -85,6 +93,10 @@ interface Claim {
   aiConfidence?: number;
   aiClauses?: AIClause[];
   aiFlags?: string[];
+  aiConfidenceLevel?: string;
+  aiConfidenceFactors?: string[];
+  aiChecks?: AICheck[];
+  aiRejectionReasons?: string[];
 }
 
 type AICoverage = "covered" | "not_covered";
@@ -94,9 +106,10 @@ interface AIClause {
   clause_id: string;
   clause_text: string;
   relevance: string;
+  verified?: boolean | null;
 }
 
-interface AIAnalysis {
+interface AIAnalysis extends AIExtras {
   status: AIStatus;
   coverage_decision: AICoverage | null;
   confidence_score: number | null;
@@ -114,6 +127,7 @@ type AIPhase =
   | "pdf_policy"
   | "pdf_supporting"
   | "llm_analysis"
+  | "verification"
   | "llm_draft"
   | "done"
   | "failed";
@@ -125,6 +139,7 @@ const PHASE_COPY: Record<AIPhase, string> = {
   pdf_policy: "Reading the policy document…",
   pdf_supporting: "Reading supporting documents…",
   llm_analysis: "Analyzing the claim against the policy…",
+  verification: "Verifying claim data against the medical report…",
   llm_draft: "Drafting the response…",
   done: "Done.",
   failed: "Failed.",
@@ -223,6 +238,7 @@ export default function ExaminerClaimDetailPage() {
         applicable_clauses: Array.isArray(claim.aiClauses) ? claim.aiClauses : null,
         reasoning: claim.aiMessage ?? null,
         flags: Array.isArray(claim.aiFlags) ? claim.aiFlags : null,
+        ...aiExtrasFromClaim(claim),
         draft_response: claim.aiDraft ?? null,
         error_message: null,
       });
@@ -250,6 +266,10 @@ export default function ExaminerClaimDetailPage() {
               applicable_clauses: rich.applicable_clauses ?? prev.applicable_clauses,
               flags: rich.flags ?? prev.flags,
               reasoning: rich.reasoning ?? prev.reasoning,
+              confidence_level: rich.confidence_level ?? prev.confidence_level,
+              confidence_factors: rich.confidence_factors ?? prev.confidence_factors,
+              verification_checks: rich.verification_checks ?? prev.verification_checks,
+              rejection_reasons: rich.rejection_reasons ?? prev.rejection_reasons,
               draft_response: rich.draft_response ?? prev.draft_response,
             } : prev);
           })
@@ -309,6 +329,7 @@ export default function ExaminerClaimDetailPage() {
             applicable_clauses: data.applicable_clauses ?? null,
             reasoning: data.reasoning ?? null,
             flags: data.flags ?? null,
+            ...pickAIExtras(data),
           }));
           break;
         }
@@ -330,6 +351,7 @@ export default function ExaminerClaimDetailPage() {
             applicable_clauses: data.applicable_clauses ?? null,
             reasoning: data.reasoning ?? null,
             flags: data.flags ?? null,
+            ...pickAIExtras(data),
             draft_response: data.draft_response ?? null,
             error_message: null,
           });
@@ -753,7 +775,9 @@ export default function ExaminerClaimDetailPage() {
                             const barColor = pct >= 80 ? "#16a34a" : pct >= 50 ? "#0004E8" : "#eab308";
                             return (
                               <>
-                                <p className="text-[15px] font-semibold" style={{ color: "#050508" }}>{pct}%</p>
+                                <p className="text-[15px] font-semibold flex items-center gap-2 flex-wrap" style={{ color: "#050508" }}>
+                                  {pct}% <ConfidenceLevelBadge level={ai.confidence_level} />
+                                </p>
                                 <div className="mt-1.5 h-1.5 w-full rounded-full overflow-hidden" style={{ background: "rgba(5,5,8,0.06)" }}>
                                   <motion.div
                                     initial={{ width: 0 }}
@@ -771,13 +795,15 @@ export default function ExaminerClaimDetailPage() {
                         </div>
                       </div>
 
+                      <AIVerificationPanel ai={ai} />
+
                       {/* Reasoning */}
                       {ai?.reasoning && (
                         <div className="mb-5">
                           <p className="text-[10px] font-semibold uppercase tracking-widest mb-1" style={{ color: "rgba(5,5,8,0.45)" }}>
                             Reasoning
                           </p>
-                          <p className="text-[13px] leading-relaxed" style={{ color: "#050508" }}>
+                          <p className="text-[13px] leading-relaxed whitespace-pre-line" style={{ color: "#050508" }}>
                             {ai.reasoning}
                           </p>
                         </div>
@@ -800,6 +826,7 @@ export default function ExaminerClaimDetailPage() {
                                   </span>
                                 </div>
                                 <p style={{ color: "rgba(5,5,8,0.75)" }}>{c.clause_text}</p>
+                                <UnverifiedClauseNote verified={c.verified} />
                               </li>
                             ))}
                           </ul>

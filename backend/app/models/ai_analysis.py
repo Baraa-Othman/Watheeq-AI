@@ -44,6 +44,19 @@ class ApplicableClause(BaseModel):
     clause_id: str
     clause_text: str
     relevance: str
+    # True = quote found in the policy text, False = not found, None = policy text unavailable
+    verified: Optional[bool] = None
+
+
+class VerificationCheck(BaseModel):
+    """One claim-form field compared with the medical report."""
+
+    field: str
+    label: str
+    claim_value: str = ""
+    report_value: str = ""
+    status: str  # match | mismatch | not_found | unverifiable
+    detail: str = ""
 
 
 class AnalysisResultResponse(BaseModel):
@@ -55,6 +68,10 @@ class AnalysisResultResponse(BaseModel):
     applicable_clauses: Optional[List[ApplicableClause]] = None
     reasoning: Optional[str] = None
     flags: Optional[List[str]] = None
+    confidence_level: Optional[str] = None  # high | medium | low
+    confidence_factors: Optional[List[str]] = None
+    verification_checks: Optional[List[VerificationCheck]] = None
+    rejection_reasons: Optional[List[str]] = None
     draft_response: Optional[str] = None
     ai_model_used: Optional[str] = None
     processing_time_seconds: Optional[float] = None

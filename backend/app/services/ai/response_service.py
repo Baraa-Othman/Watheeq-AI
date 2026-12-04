@@ -30,6 +30,7 @@ async def generate_draft(
     reasoning: str,
     applicable_clauses: list,
     flags: list,
+    rejection_reasons: list | None = None,
 ) -> str:
     """Produce a draft response. Hardcoded for 'covered'; streamed AI text for 'not_covered'."""
     logger.info(f"Generating draft for claim {claim_id} (decision={coverage_decision})")
@@ -44,8 +45,10 @@ async def generate_draft(
             treatment_type=treatment_type,
             coverage_decision=coverage_decision,
             reasoning=reasoning,
-            applicable_clauses=applicable_clauses,
+            # Only clauses that were found in the policy may be quoted to the claimant.
+            applicable_clauses=[c for c in applicable_clauses if c.get("verified") is not False],
             flags=flags,
+            rejection_reasons=rejection_reasons,
         )
         try:
             draft_text = await llm_service.stream_text(

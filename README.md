@@ -109,8 +109,8 @@ CLOUDINARY_API_SECRET=
 GEMINI_API_KEY=
 LLM_MODEL=gemini-3.1-flash-lite-preview
 # Optional tuning (defaults shown)
-# LLM_TEMPERATURE=0.1
-# LLM_MAX_TOKENS=4000
+# LLM_TEMPERATURE=0.0   # keep at 0 so the same claim always gets the same decision
+# LLM_MAX_TOKENS=8192
 # MAX_PDF_SIZE_MB=20
 ```
 
