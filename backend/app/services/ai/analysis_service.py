@@ -382,6 +382,31 @@ def _validate_llm_response(response: dict) -> dict:
     }
 
 
+def record_from_claim(claim_id: str, claim: dict) -> dict:
+    """The AI result saved on the claim document, in the analysis-record shape."""
+    return {
+        "analysis_id": "",
+        "claim_id": claim_id,
+        "examiner_id": claim.get("examinerID", ""),
+        "status": "completed",
+        "coverage_decision": claim.get("aiDecision"),
+        "confidence_score": claim.get("aiConfidence"),
+        "applicable_clauses": claim.get("aiClauses"),
+        "reasoning": claim.get("aiMessage"),
+        "flags": claim.get("aiFlags"),
+        "confidence_level": claim.get("aiConfidenceLevel"),
+        "confidence_factors": claim.get("aiConfidenceFactors"),
+        "verification_checks": claim.get("aiChecks"),
+        "rejection_reasons": claim.get("aiRejectionReasons"),
+        "draft_response": claim.get("aiDraft"),
+        "ai_model_used": None,
+        "processing_time_seconds": None,
+        "created_at": None,
+        "completed_at": None,
+        "error_message": None,
+    }
+
+
 def get_analysis_result(claim_id: str) -> dict:
     """Return the cached analysis result, or rehydrate from the claim doc if the cache was lost."""
     cached = store.get_analysis(claim_id)
@@ -390,26 +415,6 @@ def get_analysis_result(claim_id: str) -> dict:
 
     claim = store.get_claim(claim_id)
     if claim and claim.get("aiDecision"):
-        return {
-            "analysis_id": "",
-            "claim_id": claim_id,
-            "examiner_id": claim.get("examinerID", ""),
-            "status": "completed",
-            "coverage_decision": claim.get("aiDecision"),
-            "confidence_score": claim.get("aiConfidence"),
-            "applicable_clauses": claim.get("aiClauses"),
-            "reasoning": claim.get("aiMessage"),
-            "flags": claim.get("aiFlags"),
-            "confidence_level": claim.get("aiConfidenceLevel"),
-            "confidence_factors": claim.get("aiConfidenceFactors"),
-            "verification_checks": claim.get("aiChecks"),
-            "rejection_reasons": claim.get("aiRejectionReasons"),
-            "draft_response": claim.get("aiDraft"),
-            "ai_model_used": None,
-            "processing_time_seconds": None,
-            "created_at": None,
-            "completed_at": None,
-            "error_message": None,
-        }
+        return record_from_claim(claim_id, claim)
 
     raise AnalysisNotFoundError(claim_id)
