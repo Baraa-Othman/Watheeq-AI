@@ -5,6 +5,14 @@ import { useParams, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetchAuth, API_BASE_URL } from "@/lib/apiClient";
+import AIVerificationPanel, {
+  AICheck,
+  AIExtras,
+  ConfidenceLevelBadge,
+  UnverifiedClauseNote,
+  aiExtrasFromClaim,
+  pickAIExtras,
+} from "@/components/AIVerificationPanel";
 
 type ClaimStatus = "submitted" | "under review" | "approved" | "rejected" | "cancelled";
 type Decision = "approved" | "rejected";
@@ -27,6 +35,13 @@ interface Claim {
   aiMessage?: string;
   aiDraft?: string;
   aiDraftOriginal?: string;
+  aiConfidence?: number;
+  aiClauses?: AIClause[];
+  aiFlags?: string[];
+  aiConfidenceLevel?: string;
+  aiConfidenceFactors?: string[];
+  aiChecks?: AICheck[];
+  aiRejectionReasons?: string[];
 }
 
 type AICoverage = "covered" | "not_covered";
@@ -36,9 +51,10 @@ interface AIClause {
   clause_id: string;
   clause_text: string;
   relevance: string;
+  verified?: boolean | null;
 }
 
-interface AIAnalysis {
+interface AIAnalysis extends AIExtras {
   status: AIStatus;
   coverage_decision: AICoverage | null;
   confidence_score: number | null;
@@ -141,6 +157,7 @@ export default function ExaminerClaimDetailPage() {
     | "pdf_policy"
     | "pdf_supporting"
     | "llm_analysis"
+    | "verification"
     | "llm_draft"
     | "done"
     | "failed";
@@ -152,6 +169,7 @@ export default function ExaminerClaimDetailPage() {
     pdf_policy: "Reading the policy document…",
     pdf_supporting: "Reading supporting documents…",
     llm_analysis: "Analyzing the claim against the policy…",
+    verification: "Verifying claim data against the medical report…",
     llm_draft: "Drafting the response…",
     done: "Done.",
     failed: "Failed.",
@@ -192,10 +210,11 @@ export default function ExaminerClaimDetailPage() {
       setAI({
         status: "completed",
         coverage_decision: (claim.aiDecision as AICoverage) || null,
-        confidence_score: null,
-        applicable_clauses: null,
+        confidence_score: typeof claim.aiConfidence === "number" ? claim.aiConfidence : null,
+        applicable_clauses: Array.isArray(claim.aiClauses) ? claim.aiClauses : null,
         reasoning: claim.aiMessage ?? null,
-        flags: null,
+        flags: Array.isArray(claim.aiFlags) ? claim.aiFlags : null,
+        ...aiExtrasFromClaim(claim),
         draft_response: claim.aiDraft ?? null,
         error_message: null,
       });
@@ -256,6 +275,7 @@ export default function ExaminerClaimDetailPage() {
             applicable_clauses: data.applicable_clauses ?? null,
             reasoning: data.reasoning ?? null,
             flags: data.flags ?? null,
+            ...pickAIExtras(data),
           }));
           break;
         }
@@ -277,6 +297,7 @@ export default function ExaminerClaimDetailPage() {
             applicable_clauses: data.applicable_clauses ?? null,
             reasoning: data.reasoning ?? null,
             flags: data.flags ?? null,
+            ...pickAIExtras(data),
             draft_response: data.draft_response ?? null,
             error_message: null,
           });
@@ -709,19 +730,21 @@ export default function ExaminerClaimDetailPage() {
                       <p className="text-[11px] font-semibold uppercase tracking-widest mb-1" style={{ color: "rgba(5,5,8,0.35)" }}>
                         Confidence
                       </p>
-                      <p className="text-[14px]" style={{ color: "#050508" }}>
-                        {(ai.confidence_score * 100).toFixed(0)}%
+                      <p className="text-[14px] flex items-center gap-2 flex-wrap" style={{ color: "#050508" }}>
+                        {(ai.confidence_score * 100).toFixed(0)}% <ConfidenceLevelBadge level={ai.confidence_level} />
                       </p>
                     </div>
                   )}
                 </div>
+
+                <AIVerificationPanel ai={ai} />
 
                 {ai.reasoning && (
                   <div className="mb-5">
                     <p className="text-[11px] font-semibold uppercase tracking-widest mb-2" style={{ color: "rgba(5,5,8,0.35)" }}>
                       AI Reasoning
                     </p>
-                    <p className="text-[13px] leading-relaxed" style={{ color: "#050508" }}>
+                    <p className="text-[13px] leading-relaxed whitespace-pre-line" style={{ color: "#050508" }}>
                       {ai.reasoning}
                     </p>
                   </div>
@@ -738,6 +761,7 @@ export default function ExaminerClaimDetailPage() {
                           <p className="text-[12px] font-semibold mb-1" style={{ color: "#0004E8" }}>{c.clause_id}</p>
                           <p className="text-[13px] mb-1.5" style={{ color: "#050508" }}>&ldquo;{c.clause_text}&rdquo;</p>
                           <p className="text-[12px]" style={{ color: "rgba(5,5,8,0.55)" }}>{c.relevance}</p>
+                          <UnverifiedClauseNote verified={c.verified} />
                         </li>
                       ))}
                     </ul>

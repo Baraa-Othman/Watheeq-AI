@@ -45,15 +45,26 @@ def get_policy_by_name(policy_name: str) -> Optional[dict]:
         if docs:
             return docs[0].to_dict()
 
-        search = policy_name.lower()
+        # Fall back to a case/spacing-insensitive match. A partial match is accepted
+        # only when it is the single candidate: analysing "Gold Plus" for a "Gold"
+        # claim would produce a confident answer about the wrong policy.
+        search = " ".join(policy_name.lower().split())
+        partial = []
         for doc in db.collection("policies").stream():
             data = doc.to_dict()
-            name = (data.get("policy_name") or "").lower()
-            if name == search or search in name or name in search:
-                logger.info(f"Found policy via partial match: '{data.get('policy_name')}'")
+            name = " ".join((data.get("policy_name") or "").lower().split())
+            if name == search:
                 return data
+            if name and (search in name or name in search):
+                partial.append(data)
 
-        logger.warning(f"No policy found matching '{policy_name}'")
+        if len(partial) == 1:
+            logger.info(f"Found policy via partial match: '{partial[0].get('policy_name')}'")
+            return partial[0]
+        if partial:
+            logger.warning(f"Policy name '{policy_name}' is ambiguous: {[p.get('policy_name') for p in partial]}")
+        else:
+            logger.warning(f"No policy found matching '{policy_name}'")
         return None
     except Exception as e:
         logger.error(f"Failed to look up policy '{policy_name}': {e}")
@@ -69,6 +80,7 @@ def update_claim_with_ai_result(
     ai_confidence: Optional[float] = None,
     ai_clauses: Optional[list] = None,
     ai_flags: Optional[list] = None,
+    ai_extra: Optional[dict] = None,
 ) -> bool:
     """Persist AI outputs onto the existing claim document.
 
@@ -94,6 +106,8 @@ def update_claim_with_ai_result(
             update["aiClauses"] = ai_clauses
         if ai_flags is not None:
             update["aiFlags"] = ai_flags
+        if ai_extra:
+            update.update(ai_extra)
 
         ref.update(update)
         logger.info(

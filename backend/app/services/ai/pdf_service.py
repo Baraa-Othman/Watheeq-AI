@@ -1,6 +1,7 @@
 """PDF download and text extraction (PyMuPDF)."""
 
 import base64
+import unicodedata
 import logging
 
 import fitz  # PyMuPDF
@@ -25,6 +26,27 @@ async def extract_text(source: str) -> str:
     except Exception as e:
         logger.error(f"Unexpected error during PDF extraction: {e}")
         raise PDFExtractionError(f"Failed to extract text from PDF: {e}")
+
+
+# Below this many characters a PDF is treated as a scan (no usable text layer).
+MIN_TEXT_CHARS = 80
+
+
+async def load(source: str) -> tuple[str, bytes]:
+    """Return (extracted text, raw PDF bytes). The bytes let a scanned PDF be sent to the model as a file."""
+    try:
+        pdf_bytes = await _resolve_source(source)
+        return _extract_text_from_bytes(pdf_bytes), pdf_bytes
+    except (PDFDownloadError, PDFExtractionError):
+        raise
+    except Exception as e:
+        logger.error(f"Unexpected error during PDF extraction: {e}")
+        raise PDFExtractionError(f"Failed to extract text from PDF: {e}")
+
+
+def is_scan(text: str) -> bool:
+    body = "\n".join(line for line in text.splitlines() if not line.startswith("--- Page "))
+    return len(body.strip()) < MIN_TEXT_CHARS
 
 
 async def _resolve_source(source: str) -> bytes:
@@ -75,7 +97,9 @@ def _extract_text_from_bytes(pdf_bytes: bytes) -> str:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
         parts = []
         for page_num, page in enumerate(doc):
-            page_text = page.get_text()
+            # NFKC turns Arabic presentation forms (how many PDFs store Arabic) and
+            # ligatures back into ordinary letters, so text can be compared and quoted.
+            page_text = unicodedata.normalize("NFKC", page.get_text())
             if page_text.strip():
                 parts.append(f"--- Page {page_num + 1} ---\n{page_text}")
         doc.close()

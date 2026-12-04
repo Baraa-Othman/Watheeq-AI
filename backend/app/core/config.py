@@ -36,10 +36,11 @@ class Settings(BaseSettings):
     # Google Gemini — AI claim analysis (Sprint 3)
     GEMINI_API_KEY: str = ""
     LLM_MODEL: str = "gemini-3.1-flash-lite-preview"
-    LLM_TEMPERATURE: float = 0.1
-    LLM_MAX_TOKENS: int = 4000
+    LLM_TEMPERATURE: float = 0.0
+    LLM_SEED: int = 7
+    LLM_MAX_TOKENS: int = 8192
     MAX_PDF_SIZE_MB: int = 20
-    ANALYSIS_TIMEOUT_SECONDS: int = 60
+    ANALYSIS_TIMEOUT_SECONDS: int = 180
 
     @property
     def CORS_ORIGINS(self) -> list[str]:
