@@ -7,7 +7,9 @@ the rest of the examiner UI is the only credential needed.
 """
 
 import json
+import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from http import HTTPStatus
 from typing import AsyncIterator
@@ -28,7 +30,7 @@ from app.models.ai_analysis import (
     EditDraftResponse,
     HealthCheckResponse,
 )
-from app.services.ai import analysis_service, response_service
+from app.services.ai import analysis_service, response_service, store
 from app.services.ai.events import broker
 from app.services.ai.exceptions import AnalysisNotFoundError, DraftNotFoundError
 
@@ -71,6 +73,20 @@ async def trigger_analysis(
     )
 
 
+_STREAM_POLL_SECONDS = 3
+_STREAM_GRACE_SECONDS = 30
+
+
+def _result_from_claim(claim_id: str, seen_at) -> dict | None:
+    """A 'complete' event built from the claim document, if a new AI result was saved there."""
+    claim = store.get_claim(claim_id) or {}
+    done_at = claim.get("aiCompletedAt")
+    if not claim.get("aiDecision") or done_at is None or done_at == seen_at:
+        return None
+    return {"type": "complete", "data": analysis_service.record_from_claim(claim_id, claim)}
+
+
+
 @router.get(
     "/analysis/{claim_id}/stream",
     summary="Live progress stream of an in-flight AI analysis (NDJSON)",
@@ -93,12 +109,40 @@ async def stream_analysis(
     async def gen() -> AsyncIterator[bytes]:
         # Initial heartbeat so the browser flushes headers immediately
         yield (json.dumps({"type": "open", "claim_id": claim_id}) + "\n").encode("utf-8")
+
+        # Progress events live in this process's memory. On serverless hosting the
+        # analysis may run on another instance, so while idle also watch the claim
+        # document for a result newer than the one there when the stream opened.
+        claim = await asyncio.to_thread(store.get_claim, claim_id) or {}
+        seen_at = claim.get("aiCompletedAt")
+        events: asyncio.Queue = asyncio.Queue()
+
+        async def pump() -> None:
+            try:
+                async for ev in broker.subscribe(claim_id):
+                    await events.put(ev)
+            except Exception as e:  # noqa: BLE001
+                logger.exception("stream_analysis subscriber failed")
+                await events.put({"type": "error", "message": str(e)})
+
+        pump_task = asyncio.create_task(pump())
+        deadline = time.monotonic() + settings.ANALYSIS_TIMEOUT_SECONDS + _STREAM_GRACE_SECONDS
         try:
-            async for event in broker.subscribe(claim_id):
-                yield (json.dumps(event) + "\n").encode("utf-8")
-        except Exception as e:
-            logger.exception("stream_analysis aborted")
-            yield (json.dumps({"type": "error", "message": str(e)}) + "\n").encode("utf-8")
+            while True:
+                try:
+                    ev = await asyncio.wait_for(events.get(), timeout=_STREAM_POLL_SECONDS)
+                except asyncio.TimeoutError:
+                    ev = await asyncio.to_thread(_result_from_claim, claim_id, seen_at)
+                    if ev is None:
+                        if time.monotonic() > deadline:
+                            ev = {"type": "error", "message": "No result received from the AI analysis. Reload the page to check again."}
+                        else:
+                            continue
+                yield (json.dumps(ev, default=str) + "\n").encode("utf-8")
+                if ev.get("type") in ("complete", "error"):
+                    return
+        finally:
+            pump_task.cancel()
 
     return StreamingResponse(
         gen(),

@@ -8,6 +8,7 @@ so results survive restarts; keeps an in-memory cache for fast GET-by-claim.
 
 import logging
 import threading
+import time
 from typing import Optional
 
 from app.services.firestore_client import get_db
@@ -99,6 +100,8 @@ def update_claim_with_ai_result(
             "aiMessage": ai_message,
             "aiDraft": ai_draft,
             "aiDraftOriginal": ai_draft_original,
+            # Lets a progress stream served by another instance spot a new result.
+            "aiCompletedAt": time.time(),
         }
         if ai_confidence is not None:
             update["aiConfidence"] = ai_confidence
