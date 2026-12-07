@@ -48,6 +48,40 @@ async def health_check() -> HealthCheckResponse:
     return HealthCheckResponse(llm_model=settings.LLM_MODEL)
 
 
+def _queue_analysis(
+    claim_id: str,
+    examiner_id: str,
+    background_tasks: BackgroundTasks,
+    request: AnalysisTriggerRequest | None = None,
+) -> str:
+    """Reset stale stream events, mark pending in store, and queue run_analysis."""
+    analysis_id = str(uuid4())
+    req = request or AnalysisTriggerRequest(claim_id=claim_id, examiner_id=examiner_id)
+    if not req.examiner_id:
+        req.examiner_id = examiner_id
+
+    broker.reset(claim_id)
+    store.save_analysis(claim_id, {
+        "analysis_id": analysis_id,
+        "claim_id": claim_id,
+        "examiner_id": examiner_id,
+        "status": "pending",
+        "ai_model_used": settings.LLM_MODEL,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": None,
+        "coverage_decision": None,
+        "confidence_score": None,
+        "applicable_clauses": None,
+        "reasoning": None,
+        "flags": None,
+        "draft_response": None,
+        "processing_time_seconds": None,
+        "error_message": None,
+    })
+    background_tasks.add_task(analysis_service.run_analysis, analysis_id, req)
+    return analysis_id
+
+
 @router.post(
     "/analysis/trigger",
     response_model=AnalysisTriggerResponse,
@@ -60,11 +94,8 @@ async def trigger_analysis(
     examiner: dict = Depends(require_examiner),
 ) -> AnalysisTriggerResponse:
     """Queue the analysis pipeline as a background task and return 202 immediately."""
-    if not data.examiner_id:
-        data.examiner_id = examiner["uid"]
-
-    analysis_id = str(uuid4())
-    background_tasks.add_task(analysis_service.run_analysis, analysis_id, data)
+    examiner_id = data.examiner_id or examiner["uid"]
+    analysis_id = _queue_analysis(data.claim_id, examiner_id, background_tasks, data)
 
     return AnalysisTriggerResponse(
         analysis_id=analysis_id,
@@ -93,6 +124,7 @@ def _result_from_claim(claim_id: str, seen_at) -> dict | None:
 )
 async def stream_analysis(
     claim_id: str,
+    background_tasks: BackgroundTasks,
     examiner: dict = Depends(require_examiner),
 ) -> StreamingResponse:
     """
@@ -105,6 +137,16 @@ async def stream_analysis(
       {"type":"complete", "data":{full record}}
       {"type":"error", "message":"…"}
     """
+    claim = await asyncio.to_thread(store.get_claim, claim_id) or {}
+    cached = store.get_analysis(claim_id)
+    if (
+        claim.get("status") == "under review"
+        and claim.get("examinerID") == examiner["uid"]
+        and not claim.get("aiDecision")
+        and (cached is None or cached.get("status") == "failed")
+    ):
+        logger.info(f"Auto-retriggering AI analysis for claim={claim_id} (previous state={cached.get('status') if cached else 'missing'})")
+        _queue_analysis(claim_id, examiner["uid"], background_tasks)
 
     async def gen() -> AsyncIterator[bytes]:
         # Initial heartbeat so the browser flushes headers immediately
@@ -113,7 +155,6 @@ async def stream_analysis(
         # Progress events live in this process's memory. On serverless hosting the
         # analysis may run on another instance, so while idle also watch the claim
         # document for a result newer than the one there when the stream opened.
-        claim = await asyncio.to_thread(store.get_claim, claim_id) or {}
         seen_at = claim.get("aiCompletedAt")
         events: asyncio.Queue = asyncio.Queue()
 

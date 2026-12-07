@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import queue as sync_queue
+import sys
 from typing import AsyncIterator, Callable, Optional
 
 from google import genai
@@ -19,7 +20,7 @@ _client: Optional[genai.Client] = None
 # Tried in order after settings.LLM_MODEL. A model a project cannot use (404) or
 # that is overloaded is skipped. gemini-2.x is closed to new projects, so the
 # current-generation models come first.
-FALLBACK_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash"]
+FALLBACK_MODELS = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
 
 def _get_client() -> genai.Client:
@@ -161,6 +162,7 @@ async def _analyze_once(
         for attempt in range(1, max_retries + 1):
             try:
                 logger.info(f"Gemini JSON call attempt {attempt}/{max_retries} (model: {model})")
+                print(f"[AI] Starting JSON analysis with model={model} (attempt {attempt}/{max_retries})", file=sys.stderr)
                 content = await asyncio.to_thread(_call_gemini_json, system_prompt, user_prompt, model, attachments)
                 if not content:
                     raise LLMResponseParsingError("Gemini returned empty response")
@@ -174,6 +176,7 @@ async def _analyze_once(
                         f"Gemini response is not valid JSON: {e}\nRaw response: {content[:500]}"
                     )
                 logger.info(f"Gemini call successful (model: {model})")
+                print(f"[AI] JSON analysis succeeded with model={model}", file=sys.stderr)
                 return parsed
             except LLMResponseParsingError:
                 raise
@@ -201,10 +204,12 @@ async def _generate_text_once(user_prompt: str, system_prompt: str, max_retries:
         for attempt in range(1, max_retries + 1):
             try:
                 logger.info(f"Gemini text call attempt {attempt}/{max_retries} (model: {model})")
+                print(f"[AI] Starting text draft with model={model} (attempt {attempt}/{max_retries})", file=sys.stderr)
                 content = await asyncio.to_thread(_call_gemini_text, system_prompt, user_prompt, model)
                 if not content:
                     raise LLMServiceError("Gemini returned empty text response")
                 logger.info(f"Gemini text call successful (model: {model})")
+                print(f"[AI] Text draft succeeded with model={model}", file=sys.stderr)
                 return content.strip()
             except Exception as e:
                 errors[model] = str(e)[:160]
@@ -235,7 +240,9 @@ async def _stream_text_once(
 
     for model in _model_chain():
         try:
+            print(f"[AI] Starting streamed draft with model={model}", file=sys.stderr)
             full = await _stream_one_model(model, system_prompt, user_prompt, on_chunk)
+            print(f"[AI] Streamed draft succeeded with model={model}", file=sys.stderr)
             return full
         except Exception as e:
             errors[model] = str(e)[:160]

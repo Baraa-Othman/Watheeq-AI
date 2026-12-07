@@ -176,6 +176,7 @@ export default function ExaminerClaimDetailPage() {
   };
 
   const [aiPhase, setAIPhase] = useState<AIPhase>("idle");
+  const [streamAttempt, setStreamAttempt] = useState(0);
   const [streamingDraft, setStreamingDraft] = useState("");
   const [draftStreaming, setDraftStreaming] = useState(false);
   // Holds the prompt-built draft separate from the textarea so the examiner
@@ -400,7 +401,7 @@ export default function ExaminerClaimDetailPage() {
       abortController?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, claim?.claimId, claim?.status, claim?.examinerID, claim?.aiDecision, profile?.uid]);
+  }, [user, claim?.claimId, claim?.status, claim?.examinerID, claim?.aiDecision, profile?.uid, streamAttempt]);
 
   const handleDecide = async () => {
     if (!user || !claim || !pendingDecision) return;
@@ -464,7 +465,9 @@ export default function ExaminerClaimDetailPage() {
         error_message: null,
       });
       // Force the streaming useEffect to re-bind by clearing the persisted decision
+      // and bumping streamAttempt (needed when aiDecision was already empty).
       setClaim((prev) => prev ? { ...prev, aiDecision: "", aiMessage: "", aiDraft: "", aiDraftOriginal: "" } : prev);
+      setStreamAttempt((n) => n + 1);
     } catch (err) {
       setAIError(err instanceof Error ? err.message : "AI retry failed");
     } finally {

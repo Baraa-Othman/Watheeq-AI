@@ -1,5 +1,8 @@
+import asyncio
+from contextlib import asynccontextmanager
 import sys
 import traceback
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -13,10 +16,45 @@ from app.api import (
 )
 from app.core.config import settings
 
+async def _keep_alive_loop(url: str, interval_seconds: int) -> None:
+    """Ping the public health endpoint periodically so Render free-tier instances stay awake."""
+    target = f"{url.rstrip('/')}/"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        while True:
+            await asyncio.sleep(interval_seconds)
+            try:
+                await client.get(target)
+            except Exception as exc:
+                print(f"[KeepAlive] Ping failed: {exc}", file=sys.stderr)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = None
+    if settings.RENDER_EXTERNAL_URL:
+        print(
+            f"[KeepAlive] Enabled every {settings.KEEP_ALIVE_INTERVAL_SECONDS}s -> {settings.RENDER_EXTERNAL_URL}",
+            file=sys.stderr,
+        )
+        task = asyncio.create_task(
+            _keep_alive_loop(settings.RENDER_EXTERNAL_URL, settings.KEEP_ALIVE_INTERVAL_SECONDS)
+        )
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
 app = FastAPI(
     title="Watheeq AI API",
     version="0.1.0",
     description="Backend API for Watheeq AI insurance claims management platform",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
